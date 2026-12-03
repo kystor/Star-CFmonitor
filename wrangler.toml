@@ -1,4 +1,4 @@
-name = "tanzhen"
+name = "star-cfmonitor"
 main = "src/index.js"
 compatibility_date = "2026-06-05"
 
@@ -6,10 +6,10 @@ compatibility_date = "2026-06-05"
 [[d1_databases]]
 binding = "DB"
 database_name = "monitor_db"
-database_id = ""
+database_id = "0f7da5da-e388-4a7d-ae17-008fff658cc9"
 
 [vars]
-API_SECRET = "你的密码"
+API_SECRET = ""
 
 # Durable Objects（免费计划只支持 SQLite-backed，必须用 new_sqlite_classes）
 [[durable_objects.bindings]]
