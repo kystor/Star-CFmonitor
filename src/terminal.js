@@ -29,6 +29,8 @@ export class AgentHub extends DurableObject {
     super(ctx, env);
     this.ctx = ctx;
     this.env = env;
+    // session_id -> resolve(term.opened 回执)，用于把“会话真的开出来了”告诉 Worker。
+    this.pending = new Map();
   }
 
   async fetch(request) {
@@ -65,18 +67,46 @@ export class AgentHub extends DurableObject {
     try { body = await request.json(); } catch {}
     if (!body.session_id) return json({ error: 'missing session' }, 400);
     const ws = this.agentSocket();
-    if (!ws) return json({ online: false, error: 'agent_offline' }, 409);
-    try {
-      ws.send(JSON.stringify({
-        type: 'term.open',
-        session_id: body.session_id,
-        cols: Number(body.cols) || 80,
-        rows: Number(body.rows) || 24,
-      }));
-    } catch {
-      return json({ online: false, error: 'agent_send_failed' }, 409);
+    if (!ws) return json({ online: false, opened: false, error: 'agent_offline' }, 409);
+    const sessionId = String(body.session_id);
+    const ack = await this.requestOpen(ws, sessionId, {
+      cols: Number(body.cols) || 80,
+      rows: Number(body.rows) || 24,
+    });
+    if (!ack.ok) {
+      return json({ online: true, opened: false, error: ack.reason || 'agent_error' }, 409);
     }
-    return json({ online: true });
+    return json({ online: true, opened: true, acked: !ack.unacked });
+  }
+
+  requestOpen(ws, sessionId, size) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.pending.delete(sessionId);
+        resolve(result);
+      };
+      // 旧版 Agent 不会回 term.opened：超时后按“兼容模式”继续，等浏览器侧 ready 超时兜底。
+      timer = setTimeout(() => finish({ ok: true, unacked: true }), 1500);
+      this.pending.set(sessionId, (msg) => finish({
+        ok: !!(msg && msg.ok),
+        reason: String((msg && msg.reason) || 'agent_error'),
+      }));
+      try {
+        ws.send(JSON.stringify({
+          type: 'term.open',
+          session_id: sessionId,
+          cols: size.cols,
+          rows: size.rows,
+        }));
+      } catch (e) {
+        finish({ ok: false, reason: 'agent_send_failed' });
+      }
+    });
   }
 
   async status() {
@@ -108,6 +138,12 @@ export class AgentHub extends DurableObject {
             .bind(a.version, a.nodeId).run();
         } catch {}
       }
+      return;
+    }
+    if (data.type === 'term.opened') {
+      const sid = String(data.session_id || '');
+      const cb = sid ? this.pending.get(sid) : null;
+      if (cb) cb(data);
       return;
     }
     if (data.type === 'term.exited') {
@@ -190,13 +226,16 @@ export class TerminalRoom extends DurableObject {
       agentAbsentSince: 0,
     };
     await this.ctx.storage.put('meta', this.meta);
-    try {
-      await this.env.DB.prepare(
-        `INSERT INTO terminal_audit (id, node_id, actor, ip, ua, started_at, bytes_in, bytes_out, end_reason)
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, '')`
-      ).bind(this.meta.session, this.meta.node, this.meta.actor, this.meta.ip, this.meta.ua, this.meta.createdAt).run();
-    } catch (e) {
-      console.error('audit insert failed', e && e.message);
+    // Worker 侧在创建会话时已经写入审计行（含并发配额校验），这里默认不重复写。
+    if (body.audit !== false) {
+      try {
+        await this.env.DB.prepare(
+          `INSERT INTO terminal_audit (id, node_id, actor, ip, ua, started_at, bytes_in, bytes_out, end_reason)
+           VALUES (?, ?, ?, ?, ?, ?, 0, 0, '')`
+        ).bind(this.meta.session, this.meta.node, this.meta.actor, this.meta.ip, this.meta.ua, this.meta.createdAt).run();
+      } catch (e) {
+        console.error('audit insert failed', e && e.message);
+      }
     }
     await this.ctx.storage.setAlarm(Date.now() + 60_000);
     return json({ ok: true });
