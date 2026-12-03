@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+
+name="cfmon-term"
+description="CF Server Monitor Terminal Agent"
+command="/opt/cfmon-term/venv/bin/python"
+command_args="-m cfmon_term.main --config /etc/cfmon-term/config.json"
+command_background="yes"
+pidfile="/run/cfmon-term.pid"
+directory="/opt/cfmon-term"
+
+export PYTHONPATH="/opt/cfmon-term"
+export PYTHONUNBUFFERED="1"
+
+depend() {
+    need net
+    after firewall
+}

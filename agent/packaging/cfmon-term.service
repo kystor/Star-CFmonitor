@@ -1,0 +1,19 @@
+[Unit]
+Description=CF Server Monitor Terminal Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/cfmon-term
+Environment=PYTHONPATH=/opt/cfmon-term
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/cfmon-term/venv/bin/python -m cfmon_term.main --config /etc/cfmon-term/config.json
+Restart=always
+RestartSec=3
+User=root
+LimitNOFILE=65536
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

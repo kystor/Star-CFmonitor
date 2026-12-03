@@ -1,0 +1,35 @@
+name = "tanzhen"
+main = "src/index.js"
+compatibility_date = "2026-06-05"
+
+# D1
+[[d1_databases]]
+binding = "DB"
+database_name = "monitor_db"
+database_id = ""
+
+[vars]
+API_SECRET = "你的密码"
+
+# Durable Objects（免费计划只支持 SQLite-backed，必须用 new_sqlite_classes）
+[[durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "PresenceHub"
+
+[[durable_objects.bindings]]
+name = "AGENT_HUB"
+class_name = "AgentHub"
+
+[[durable_objects.bindings]]
+name = "TERMINAL"
+class_name = "TerminalRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PresenceHub", "AgentHub", "TerminalRoom"]
+
+# 终端 Agent 分发包（tar.gz 以 Data 模块导入）
+[[rules]]
+type = "Data"
+globs = ["**/*.tar.gz"]
+fallthrough = true

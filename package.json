@@ -1,0 +1,13 @@
+{
+  "name": "cf-server-monitor-pro",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Workers server monitor with K-UI dynamic frequency and Linux web terminal",
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/presence.js && node --check src/terminal.js && node --check src/terminal-page.js && node --check src/terminal-client.js && node --check src/frequency.js && node --check src/terminal-auth.js",
+    "test": "node --test test/frequency.test.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}
