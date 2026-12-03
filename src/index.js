@@ -73,8 +73,7 @@ async function listLiveTermSessions(env, nodeId, roomState) {
   return live;
 }
 
-export default {
-  async fetch(request, env, ctx) {
+async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
     const host = url.origin;
     const myDomain = url.hostname;
@@ -190,8 +189,18 @@ export default {
       return safeEqual(username, authUsername) && safeEqual(password, authPassword);
     };
 
+    // WWW-Authenticate 的 realm 必须能放进 ByteString：中文/emoji 会让
+    // Headers 构造直接抛 TypeError（表现为 Cloudflare 1101）。
+    const basicRealm = (title) => {
+      const ascii = String(title || '')
+        .replace(/[^\x20-\x7E]/g, '')
+        .replace(/["\\]/g, '')
+        .trim();
+      return ascii || 'Admin';
+    };
+
     const authResponse = (realmTitle) => new Response('Unauthorized', {
-      status: 401, headers: { 'WWW-Authenticate': `Basic realm="${realmTitle}"` }
+      status: 401, headers: { 'WWW-Authenticate': `Basic realm="${basicRealm(realmTitle)}"` }
     });
 
     let sys = {
@@ -540,12 +549,21 @@ export default {
     const getCmds = async (s) => {
         let cmd = ''; let unCmd = '';
         const osType = s.agent_os === 'alpine' ? 'alpine' : (s.agent_os === 'windows' ? 'windows' : 'debian');
+        // API_SECRET 仍是探针通信密钥；缺失时不要让后台渲染直接抛异常（会显示 1101）。
+        if (!env.API_SECRET) {
+            return { cmd: '未配置 API_SECRET：请先在 Worker 的变量/机密中设置，再复制安装命令', unCmd: '', osType };
+        }
         if (osType === 'windows') {
             cmd = `i`+'rm' + ` "${host}/install.ps1?id=${s.id}&secret=${env.API_SECRET}" | ` + `i`+'ex';
             unCmd = `Stop-ScheduledTask -TaskName CFProbeAgent -EA 0; Unregister-ScheduledTask -TaskName CFProbeAgent -Confirm:$false -EA 0; `+`R`+`emove-Item -Path C:\\ProgramData\\CFProbe -Recurse -Force -EA 0; Write-Host Uninstall_Success`;
         } else {
             const shellType = osType === 'alpine' ? 'sh' : 'bash';
-            const termToken = await deriveAgentToken(env, s.id, s.term_epoch || 0);
+            let termToken = '';
+            try {
+                termToken = await deriveAgentToken(env, s.id, s.term_epoch || 0);
+            } catch (e) {
+                termToken = ''; // 取不到终端 token 时只更新指标，不影响安装
+            }
             cmd = `c`+'url -sL' + ` ${host}/install.sh?os=${osType} | ${shellType} -s ${s.id} ${env.API_SECRET} ${termToken}`;
             if (osType === 'alpine') {
                 unCmd = `rc-service cf-probe stop; rc-update del cf-probe default; `+`r`+`m -f /et`+`c/init.d/cf-probe /us`+`r/local/bin/cf-probe.sh; echo Uninstall_Success`;
@@ -3290,5 +3308,20 @@ rm -f /tmp/cf_install.sh
     }
 
     return new Response('Not Found', { status: 404 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await handleRequest(request, env, ctx);
+    } catch (e) {
+      // 把未捕获异常变成可读的 500 + Cloudflare 日志，避免只看到 1101。
+      const detail = String((e && e.message) || e || 'unknown').slice(0, 200);
+      console.error('Unhandled worker error:', e && (e.stack || e));
+      return new Response('Worker Error: ' + detail, {
+        status: 500,
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Cache-Control': 'no-store' },
+      });
+    }
   }
 };
