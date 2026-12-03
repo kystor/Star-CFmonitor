@@ -95,11 +95,20 @@ class ControlConnection:
         if kind == "term.open":
             session_id = str(data.get("session_id") or "")
             if session_id:
-                self.agent.open_session(
+                ok, reason = self.agent.open_session(
                     session_id,
                     int(data.get("cols") or 80),
                     int(data.get("rows") or 24),
                 )
+                try:
+                    await ws.send(encode({
+                        "type": "term.opened",
+                        "session_id": session_id,
+                        "ok": ok,
+                        "reason": reason,
+                    }))
+                except Exception:
+                    pass
         elif kind == "term.kill":
             session_id = str(data.get("session_id") or "")
             if session_id:

@@ -13,6 +13,10 @@ from .stream import StreamSession
 
 log = logging.getLogger("cfmon-term")
 
+# 服务端（Worker）按后台配置执行真正的会话上限（默认 5）；
+# 这里只留一个很高的硬保护，避免异常情况下无限制 fork。
+HARD_MAX_SESSIONS = 10
+
 
 class Agent:
     def __init__(self, config):
@@ -22,18 +26,26 @@ class Agent:
         self.stopping = False
         self._stop_event = asyncio.Event()
 
-    def open_session(self, session_id: str, cols: int, rows: int) -> None:
+    def open_session(self, session_id: str, cols: int, rows: int) -> tuple[bool, str]:
+        """Open one PTY session. Returns (ok, reason) so the server can tell the user why it failed."""
         if self.stopping:
-            return
+            return False, "agent_stopping"
         if session_id in self.sessions:
-            return
-        if len(self.sessions) >= 2:
-            log.warning("too many sessions, rejecting %s", session_id[:8])
-            return
+            return True, ""
+        if len(self.sessions) >= HARD_MAX_SESSIONS:
+            log.warning("too many sessions (%d), rejecting %s", len(self.sessions), session_id[:8])
+            return False, "agent_limit"
         session = StreamSession(self, session_id, cols, rows)
+        # 先把 PTY 真正启动起来，失败能立刻回执给服务端，而不是让浏览器一直等输出。
+        try:
+            session.start_pty()
+        except Exception as exc:
+            log.warning("session %s: pty start failed: %s", session_id[:8], exc)
+            return False, "pty_start_failed"
         self.sessions[session_id] = session
         self.tasks[session_id] = asyncio.create_task(session.run(), name=f"term-{session_id[:8]}")
         log.info("session %s: opening %sx%s", session_id[:8], cols, rows)
+        return True, ""
 
     def close_session(self, session_id: str) -> None:
         session = self.sessions.get(session_id)

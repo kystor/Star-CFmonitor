@@ -25,21 +25,36 @@ class StreamSession:
         self.cols = cols
         self.rows = rows
         self.closed = False
+        self.pty: PtySession | None = None
 
-    async def run(self) -> None:
-        config = self.agent.config
+    def start_pty(self) -> None:
+        """Start the PTY synchronously so failures can be reported to the server immediately."""
         pty = PtySession(
             self.session_id,
             cols=self.cols,
             rows=self.rows,
-            shell_argv=config.shell_argv,
+            shell_argv=self.agent.config.shell_argv,
         )
-        try:
-            pty.start()
-        except Exception as exc:
-            log.warning("session %s: pty start failed: %s", self.session_id[:8], exc)
-            await self.agent.terminate_session(self.session_id, "pty_start_failed")
-            return
+        pty.start()
+        self.pty = pty
+
+    async def run(self) -> None:
+        config = self.agent.config
+        pty = self.pty
+        if pty is None:
+            pty = PtySession(
+                self.session_id,
+                cols=self.cols,
+                rows=self.rows,
+                shell_argv=config.shell_argv,
+            )
+            try:
+                pty.start()
+            except Exception as exc:
+                log.warning("session %s: pty start failed: %s", self.session_id[:8], exc)
+                await self.agent.terminate_session(self.session_id, "pty_start_failed")
+                return
+            self.pty = pty
 
         backoff = 1.0
         try:
