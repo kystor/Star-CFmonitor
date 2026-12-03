@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Cloudflare Workers server monitor with K-UI dynamic frequency and Linux web terminal",
   "scripts": {
-    "check": "node --check src/index.js && node --check src/presence.js && node --check src/terminal.js && node --check src/terminal-page.js && node --check src/terminal-client.js && node --check src/frequency.js && node --check src/terminal-auth.js",
-    "test": "node --test test/frequency.test.js",
+    "check": "node --check src/index.js && node --check src/presence.js && node --check src/terminal.js && node --check src/terminal-page.js && node --check src/terminal-client.js && node --check src/frequency.js && node --check src/terminal-auth.js && node --check src/num-ticker.js && node --check src/dom-patch.js",
+    "test": "node --test test/frequency.test.js test/num-ticker.test.js test/dom-patch.test.js",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   }
