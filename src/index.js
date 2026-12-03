@@ -166,41 +166,52 @@ async function handleRequest(request, env, ctx) {
     // 未配置时保持旧行为：用户名 admin、密码 API_SECRET。
     const authUsername = String(env.ADMIN_USER || 'admin').trim() || 'admin';
     const authPassword = String(env.ADMIN_PASS || env.API_SECRET || '');
+    const LATIN1 = (bytes) => {
+      let s = '';
+      for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+      return s;
+    };
     const checkAuth = (req) => {
       if (!authPassword) return false;
       const authHeader = req.headers.get('Authorization');
       if (!authHeader) return false;
       const [scheme, encoded] = authHeader.split(' ');
-      if (scheme !== 'Basic' || !encoded) return false;
-      let decoded = '';
+      if (String(scheme).toLowerCase() !== 'basic' || !encoded) return false;
+      let bytes = null;
       try {
         const raw = atob(encoded);
-        const bytes = new Uint8Array(raw.length);
+        bytes = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-        decoded = new TextDecoder().decode(bytes);
       } catch {
         return false;
       }
-      // 密码里允许出现冒号，只按第一个冒号切分用户名与密码。
-      const sep = decoded.indexOf(':');
-      if (sep < 0) return false;
-      const username = decoded.slice(0, sep);
-      const password = decoded.slice(sep + 1);
-      return safeEqual(username, authUsername) && safeEqual(password, authPassword);
+      // 浏览器对 Basic 凭据的编码可能是 UTF-8，也可能是 Latin-1，两种都试。
+      const candidates = [];
+      try { candidates.push(new TextDecoder('utf-8').decode(bytes)); } catch {}
+      candidates.push(LATIN1(bytes));
+      for (const decoded of candidates) {
+        const sep = decoded.indexOf(':');
+        if (sep < 0) continue;
+        const username = decoded.slice(0, sep);
+        const password = decoded.slice(sep + 1);
+        // 密码里允许出现冒号，只按第一个冒号切分。
+        if (safeEqual(username, authUsername) && safeEqual(password, authPassword)) return true;
+      }
+      return false;
     };
 
-    // WWW-Authenticate 的 realm 必须能放进 ByteString：中文/emoji 会让
-    // Headers 构造直接抛 TypeError（表现为 Cloudflare 1101）。
-    const basicRealm = (title) => {
-      const ascii = String(title || '')
-        .replace(/[^\x20-\x7E]/g, '')
-        .replace(/["\\]/g, '')
-        .trim();
-      return ascii || 'Admin';
-    };
-
-    const authResponse = (realmTitle) => new Response('Unauthorized', {
-      status: 401, headers: { 'WWW-Authenticate': `Basic realm="${basicRealm(realmTitle)}"` }
+    // 全站统一一个 Basic realm：浏览器按 realm 缓存凭据，
+    // 后台标题与站点标题各用一个 realm 会导致反复弹登录框。
+    const AUTH_REALM = 'CF-Monitor';
+    const authConfigTag = (env.ADMIN_USER ? 'user:env' : 'user:default')
+      + ',' + (env.ADMIN_PASS ? 'pass:env' : (env.API_SECRET ? 'pass:api' : 'pass:none'));
+    const authResponse = () => new Response('Unauthorized', {
+      status: 401,
+      headers: {
+        'WWW-Authenticate': `Basic realm="${AUTH_REALM}", charset="UTF-8"`,
+        'X-Auth-Config': authConfigTag,
+        'Cache-Control': 'no-store',
+      }
     });
 
     let sys = {
